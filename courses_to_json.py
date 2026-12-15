@@ -1131,6 +1131,34 @@ def postprocess(result: list[dict], output_file: Path):
     return result
 
 
+def check_lost_schedules(
+    year: int, semester: int, result: list[dict], prev_output_file: Path
+):
+    """Reject a result in which many courses lost their schedule.
+
+    The server sometimes returns empty schedules for some or all courses of a
+    semester without any error. Legitimate updates remove only a few.
+    """
+    if not prev_output_file.exists():
+        return
+
+    with prev_output_file.open(encoding="utf-8") as f:
+        prev_result = json.load(f)
+
+    def courses_with_schedule(courses: list[dict]):
+        return {x["general"]["מספר מקצוע"] for x in courses if x["schedule"]}
+
+    prev_scheduled = courses_with_schedule(prev_result)
+    lost = prev_scheduled - courses_with_schedule(result)
+    max_lost = max(5, len(prev_scheduled) * 0.02)
+    if len(lost) > max_lost:
+        raise RuntimeError(
+            f"[{year}/{semester}] {len(lost)} of {len(prev_scheduled)} courses lost"
+            f" their schedule since the previous output, expected at most"
+            f" {int(max_lost)}"
+        )
+
+
 def run(
     year: int,
     semester: int,
@@ -1153,6 +1181,8 @@ def run(
             )
         )
         result = list(tqdm(pool.imap(get_course_full_data_star, args), total=len(args)))
+
+    check_lost_schedules(year, semester, result, output_file)
 
     all_schedules_missing = all(len(x["schedule"]) == 0 for x in result)
 
